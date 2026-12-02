@@ -1,0 +1,31 @@
+# 환경 변수 및 민감 정보
+.env
+.env.*
+!.env.example
+
+# OS 임시 파일
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# 에디터 및 IDE 설정
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 로그 및 임시 캐시
+*.log
+npm-debug.log*
+.cache/
+tmp/
+temp/
+
+# Python / uv 가상환경 및 캐시 (로컬 정적 서버 및 도구 실행 시 오염 방지)
+.venv/
+__pycache__/
+*.py[cod]
+.uv-cache/
+.pytest_cache/
+.ruff_cache/
