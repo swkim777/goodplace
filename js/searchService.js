@@ -8,8 +8,13 @@
   'use strict';
 
   const GoodPlace = (global.GoodPlace = global.GoodPlace || {});
-  const { ENDPOINTS, TOURISM_KEYWORDS, EXCLUDE_TITLE_PATTERNS, EXCLUDE_CATEGORY_PATTERNS } =
-    GoodPlace.CONFIG;
+  const {
+    ENDPOINTS,
+    TOURISM_KEYWORDS,
+    PLACE_TYPE_PATTERN,
+    EXCLUDE_TITLE_PATTERNS,
+    EXCLUDE_CATEGORY_PATTERNS
+  } = GoodPlace.CONFIG;
 
   /**
    * 타임아웃이 포함된 JSON fetch 유틸리티
@@ -90,11 +95,11 @@
         ? preferred.boundingbox.map((v) => parseFloat(v))
         : null;
 
-      // 여행지 반경 추정 (제주도 같은 광역/섬 지역은 더 넓은 허용 반경 사용)
+      // 여행지 반경 추정 (제주도 같은 광역/섬 지역도 인접 타국·타지역이 섞이지 않도록 최대 80km로 제한)
       let regionSpanKm = 25;
       if (bbox && bbox.length === 4) {
         const span = haversineKm(bbox[0], bbox[2], bbox[1], bbox[3]);
-        regionSpanKm = Math.max(18, Math.min(180, span * 0.75));
+        regionSpanKm = Math.max(15, Math.min(80, span * 0.65));
       }
 
       const wikiTag = preferred.extratags && preferred.extratags.wikipedia
@@ -197,7 +202,7 @@
         prop: 'extracts|pageimages|coordinates|info',
         exintro: 1,
         explaintext: 1,
-        exsentences: 4,
+        exchars: 360,
         piprop: 'thumbnail',
         pithumbsize: 1600,
         inprop: 'url',
@@ -279,9 +284,9 @@
    * 3단계: 후보 문서들의 요약·사진·최근 60일 조회수·카테고리·좌표를 배치 조회한다.
    */
   async function fetchCandidateDetails(endpoint, titles, lang) {
-    const chunkSize = 25;
+    const chunkSize = 10;
     const chunks = [];
-    for (let i = 0; i < titles.length && i < 75; i += chunkSize) {
+    for (let i = 0; i < titles.length && i < 60; i += chunkSize) {
       chunks.push(titles.slice(i, i + chunkSize));
     }
 
@@ -297,6 +302,7 @@
           piprop: 'thumbnail',
           pithumbsize: 1200,
           pvipdays: 60,
+          colimit: 'max',
           cllimit: 15,
           inprop: 'url',
           redirects: 1
@@ -325,12 +331,18 @@
           ? { lat: page.coordinates[0].lat, lon: page.coordinates[0].lon }
           : null;
 
+        const rawImageUrl = page.thumbnail ? page.thumbnail.source : '';
+        const isDiagramOrMap =
+          /(map|location|locator|flag|coat_of_arms|emblem|logo|icon|diagram|chart|_ko\.png|\.svg)/i.test(
+            rawImageUrl
+          );
+
         details.push({
           pageid: page.pageid,
           lang,
           title: page.title,
           summary: cleanWikiText(page.extract || ''),
-          imageUrl: page.thumbnail ? page.thumbnail.source : '',
+          imageUrl: isDiagramOrMap ? '' : rawImageUrl,
           totalViews,
           categories,
           coord,
@@ -350,10 +362,20 @@
     const normalizedDest = context.rawQuery.replace(/\s+/g, '');
     const normalizedTitle = title.replace(/\s+/g, '');
 
-    // 여행지 본체 문서 및 동음이의어 문서 제외
+    // 여행지 본체 문서(행정구역 접미사 포함) 및 동음이의어 문서 제외
+    const destVariants = [
+      normalizedDest,
+      `${normalizedDest}시`,
+      `${normalizedDest}군`,
+      `${normalizedDest}구`,
+      `${normalizedDest}도`,
+      `${normalizedDest}특별시`,
+      `${normalizedDest}광역시`,
+      `${normalizedDest}특별자치도`,
+      context.overviewTitle.replace(/\s+/g, '')
+    ];
     if (
-      normalizedTitle === normalizedDest ||
-      normalizedTitle === context.overviewTitle.replace(/\s+/g, '') ||
+      destVariants.includes(normalizedTitle) ||
       normalizedTitle.includes('(동음이의)') ||
       normalizedTitle.toLowerCase().includes('(disambiguation)')
     ) {
@@ -382,14 +404,22 @@
     const categoryText = candidate.categories.join(' ');
     const combinedText = `${title} ${candidate.summary} ${categoryText}`;
 
-    // 카테고리 기반 비관광 노이즈 필터링 (인물, 선거구, 학교, 행정구역 등)
+    // 카테고리 기반 비관광·비지명 노이즈 필터링 (인물, 선거구, 학교, 동식물·품종, 음식, 축제 등)
     for (const catPattern of EXCLUDE_CATEGORY_PATTERNS) {
       if (catPattern.test(categoryText)) {
-        // 단, '거리'나 '관광지' 카테고리가 명확히 함께 있는 경우만 예외 허용
-        if (!/(관광|명소|거리|마을|유적|문화재|해수욕장|국립공원|landmark|tourist)/i.test(categoryText)) {
+        // 단, 실제 물리적 장소(거리/마을/해수욕장/국립공원 등) 카테고리가 명확히 함께 있는 경우만 예외 허용
+        if (
+          !/(관광지|명소|거리|마을|해수욕장|국립공원|landmark|tourist)/i.test(categoryText) ||
+          !PLACE_TYPE_PATTERN.test(`${title} ${categoryText}`)
+        ) {
           return null;
         }
       }
+    }
+
+    // 지명·물리적 장소 필수 검증: 좌표가 없는 후보는 제목이나 분류에 물리적 장소 유형이 명시되어야 함 (동물·음식·개념 등 비지명 제외)
+    if (!candidate.coord && !PLACE_TYPE_PATTERN.test(`${title} ${categoryText}`)) {
+      return null;
     }
 
     // 지리적 거리 검증: 좌표가 있는 후보가 여행지 중심에서 너무 멀면 제외
@@ -401,11 +431,12 @@
         return null;
       }
     } else if (context.rawQuery.length >= 2) {
-      // 좌표가 없는 문서는 요약문이나 제목에 여행지명(또는 핵심 어근)이 언급되어야 관련성 인정
+      // 좌표가 없는 문서는 본문 단순 언급(타 지역 비교 등)을 배제하기 위해 제목이나 분류에 여행지명이 포함되어야 인정
       const coreKeyword = context.rawQuery.replace(/(특별자치도|특별시|광역시|도|시|군)$/, '');
+      const titleAndCats = `${title} ${categoryText}`;
       const hasMention =
-        combinedText.includes(coreKeyword) ||
-        (context.enName && combinedText.toLowerCase().includes(context.enName.toLowerCase()));
+        titleAndCats.includes(coreKeyword) ||
+        (context.enName && titleAndCats.toLowerCase().includes(context.enName.toLowerCase()));
       if (!hasMention) {
         return null;
       }

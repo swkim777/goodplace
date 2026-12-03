@@ -48,7 +48,8 @@
       .replace(/\s+/g, ' ')
       .trim();
 
-    const raw = normalized.match(/[^.!?]+[.!?]+/g) || [normalized];
+    // 소수점(1.8%), 약어 등 숫자·단어 중간의 마침표를 문장 끝으로 오인하지 않도록 공백/문자열 끝 기준으로 분리
+    const raw = normalized.match(/(?:[^.!?]|[.!?](?!\s|$))+[.!?]*(?=\s|$)/g) || [normalized];
     return raw
       .map((s) => s.trim())
       .filter((s) => s.length >= 18);

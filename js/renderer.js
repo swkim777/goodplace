@@ -104,7 +104,7 @@
       const img = el('img', 'spot-figure__img');
       img.src = chapter.imageUrl;
       img.alt = `${destination}의 대표 명소 ${chapter.title} 전경`;
-      img.loading = chapter.index === 1 ? 'eager' : 'lazy';
+      img.loading = 'eager';
       img.decoding = 'async';
       img.referrerPolicy = 'no-referrer';
       img.addEventListener('error', renderFallback);
